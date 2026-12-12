@@ -349,8 +349,8 @@ python -m unittest test_camera_pipeline.py
 - **Git Tracking (`.gitignore` & `.gitattributes`)**:
   - `api_key.txt`, `.env`, `dataset/`, `venv/`, PyTorch checkpoints (`*.pth`), and YOLO weights (`*.pt`) are ignored by Git to avoid secret leaks and large binary blobs.
   - `dress_classifier.onnx` is tracked so ONNX-only deployments can run directly without PyTorch checkpoints.
-- **Vercel Serverless Config (`vercel.json`, `api/index.py`, `.vercelignore`)**:
-  - `vercel.json` routes all requests (`/(.*)`) via `rewrites` to `api/index.py` (which exposes the Flask `app` from `app.py`) and uses `excludeFiles` + `.vercelignore` to keep datasets, test suites, PyTorch checkpoints (`*.pth`), and YOLO weights (`*.pt`) out of the serverless bundle.
+- **Vercel Serverless Config (`vercel.json` & `.vercelignore`)**:
+  - `vercel.json` builds `app.py` with `@vercel/python` (`maxLambdaSize: 50mb`) and routes `/(.*)` directly to `app.py`, while `.vercelignore` excludes datasets, test suites, PyTorch checkpoints (`*.pth`), and YOLO weights (`*.pt`) from the serverless bundle.
   - `requirements.txt` is kept lean (`flask`, `pillow`, `google-genai`, `numpy`, `onnxruntime`) to stay comfortably within Vercel's serverless bundle size limits, while full local dependencies live in `requirements-local.txt`.
   - `camera_manager.py` and `person_detector.py` safely guard optional `cv2`/`torch`/`ultralytics` imports so the web app falls back to ONNX Runtime + PIL full-frame classification on Vercel without `libGL.so.1` import crashes.
   - Ensure `GEMINI_API_KEY` is configured in your Vercel project **Settings → Environment Variables** (`Production`) and redeploy.
