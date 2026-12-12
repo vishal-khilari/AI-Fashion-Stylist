@@ -15,14 +15,21 @@ Key Features:
   - Device auto-discovery for hardware indices and local ADB ports
 """
 
-import cv2
+import io
 import time
 import socket
 import atexit
 import logging
 import threading
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
+
+try:
+    import cv2
+    HAS_CV2 = True
+except (ImportError, OSError):
+    cv2 = None
+    HAS_CV2 = False
 
 logger = logging.getLogger(__name__)
 
@@ -51,38 +58,39 @@ def scan_available_cameras(max_indices: int = 4):
     """
     devices = []
 
-    # 1. Scan DirectShow camera indices
-    for idx in range(max_indices):
-        cap = None
-        try:
-            # Try DirectShow first on Windows
-            cap = cv2.VideoCapture(idx, cv2.CAP_DSHOW)
-            if not cap.isOpened():
-                cap.release()
-                cap = cv2.VideoCapture(idx)
+    # 1. Scan DirectShow camera indices (requires OpenCV)
+    if HAS_CV2:
+        for idx in range(max_indices):
+            cap = None
+            try:
+                # Try DirectShow first on Windows
+                cap = cv2.VideoCapture(idx, cv2.CAP_DSHOW)
+                if not cap.isOpened():
+                    cap.release()
+                    cap = cv2.VideoCapture(idx)
 
-            if cap.isOpened():
-                ret, frame = cap.read()
-                if ret and frame is not None:
-                    h, w = frame.shape[:2]
-                    # DirectShow index 0 is typically built-in, 1+ are usually USB/external/virtual
-                    label = f"Camera {idx}"
-                    desc = f"DirectShow Video Device {idx} ({w}x{h})"
-                    if idx >= 1:
-                        desc += " [Likely USB / Mobile Camera]"
-                    devices.append({
-                        "id": str(idx),
-                        "type": "index",
-                        "index": idx,
-                        "label": label,
-                        "description": desc,
-                        "resolution": f"{w}x{h}"
-                    })
-        except Exception as e:
-            logger.debug(f"Device index {idx} check error: {e}")
-        finally:
-            if cap is not None:
-                cap.release()
+                if cap.isOpened():
+                    ret, frame = cap.read()
+                    if ret and frame is not None:
+                        h, w = frame.shape[:2]
+                        # DirectShow index 0 is typically built-in, 1+ are usually USB/external/virtual
+                        label = f"Camera {idx}"
+                        desc = f"DirectShow Video Device {idx} ({w}x{h})"
+                        if idx >= 1:
+                            desc += " [Likely USB / Mobile Camera]"
+                        devices.append({
+                            "id": str(idx),
+                            "type": "index",
+                            "index": idx,
+                            "label": label,
+                            "description": desc,
+                            "resolution": f"{w}x{h}"
+                        })
+            except Exception as e:
+                logger.debug(f"Device index {idx} check error: {e}")
+            finally:
+                if cap is not None:
+                    cap.release()
 
     # 2. Check for common local ADB/USB streaming ports
     # DroidCam default port: 4747
@@ -147,6 +155,17 @@ class CameraManager:
 
     def _create_mock_frame(self, count: int) -> np.ndarray:
         """Generate a clean synthetic test frame with simulated clothing shapes and timestamp."""
+        if not HAS_CV2:
+            img = Image.new("RGB", (self.width, self.height), (24, 24, 24))
+            draw = ImageDraw.Draw(img)
+            draw.rectangle([40, 40, self.width - 40, self.height - 40], outline=(45, 45, 45), width=1)
+            cx, cy = self.width // 2, self.height // 2
+            draw.rectangle([cx - 100, cy - 120, cx + 100, cy + 160], fill=(70, 80, 90))
+            draw.text((50, 80), "MOCK CAMERA STREAM", fill=(201, 169, 110))
+            draw.text((50, 110), f"Frame: {count} | Source: {self.source}", fill=(160, 160, 160))
+            rgb = np.array(img, dtype=np.uint8)
+            return rgb[:, :, ::-1].copy()
+
         frame = np.zeros((self.height, self.width, 3), dtype=np.uint8)
         
         # Elegant dark backdrop gradient
@@ -187,6 +206,9 @@ class CameraManager:
         """Open a video capture device or stream with explicit resolution/FPS negotiation."""
         if src == "mock":
             return True
+        if not HAS_CV2:
+            logger.warning("OpenCV (cv2) is unavailable; hardware/stream capture is disabled.")
+            return False
 
         # Parse source: integer device index or string URL
         idx = None
@@ -437,9 +459,22 @@ class CameraManager:
             frame = self.latest_frame.copy()
 
         if as_pil:
-            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            if HAS_CV2:
+                rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            else:
+                rgb = frame[:, :, ::-1]
             return Image.fromarray(rgb)
         return frame
+
+    @staticmethod
+    def _encode_bgr_to_jpeg(frame_bgr: np.ndarray, quality: int = 80):
+        """Encode a BGR NumPy frame to JPEG bytes using OpenCV or Pillow fallback."""
+        if HAS_CV2:
+            ret, jpeg = cv2.imencode('.jpg', frame_bgr, [cv2.IMWRITE_JPEG_QUALITY, quality])
+            return jpeg.tobytes() if ret else None
+        buf = io.BytesIO()
+        Image.fromarray(frame_bgr[:, :, ::-1]).save(buf, format='JPEG', quality=quality)
+        return buf.getvalue()
 
     def generate_mjpeg_stream(self):
         """
@@ -461,21 +496,21 @@ class CameraManager:
                     frame = self.latest_frame.copy()
 
             if frame is not None:
-                ret, jpeg = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
-                if ret:
-                    last_sent_time = now
-                    yield (b'--frame\r\n'
-                           b'Content-Type: image/jpeg\r\n\r\n' + jpeg.tobytes() + b'\r\n')
+                jpeg_bytes = self._encode_bgr_to_jpeg(frame, quality=80)
             else:
-                # Display a placeholder frame if connecting / disconnected
-                placeholder = np.zeros((self.height, self.width, 3), dtype=np.uint8)
-                msg = f"Camera Status: {self.status}"
-                cv2.putText(placeholder, msg, (50, self.height // 2),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.9, (201, 169, 110), 2, cv2.LINE_AA)
-                ret, jpeg = cv2.imencode('.jpg', placeholder, [cv2.IMWRITE_JPEG_QUALITY, 70])
-                if ret:
-                    last_sent_time = now
-                    yield (b'--frame\r\n'
-                           b'Content-Type: image/jpeg\r\n\r\n' + jpeg.tobytes() + b'\r\n')
+                if HAS_CV2:
+                    placeholder = np.zeros((self.height, self.width, 3), dtype=np.uint8)
+                    cv2.putText(placeholder, f"Camera Status: {self.status}", (50, self.height // 2),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.9, (201, 169, 110), 2, cv2.LINE_AA)
+                else:
+                    img = Image.new("RGB", (self.width, self.height), (0, 0, 0))
+                    ImageDraw.Draw(img).text((50, self.height // 2), f"Camera Status: {self.status}", fill=(201, 169, 110))
+                    placeholder = np.array(img, dtype=np.uint8)[:, :, ::-1]
+                jpeg_bytes = self._encode_bgr_to_jpeg(placeholder, quality=70)
+
+            if jpeg_bytes:
+                last_sent_time = now
+                yield (b'--frame\r\n'
+                       b'Content-Type: image/jpeg\r\n\r\n' + jpeg_bytes + b'\r\n')
 
             time.sleep(0.01)

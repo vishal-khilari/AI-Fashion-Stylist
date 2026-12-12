@@ -24,10 +24,17 @@ import base64
 import logging
 from typing import List, Dict, Any, Tuple, Optional
 import numpy as np
-import cv2
 from PIL import Image, ImageDraw, ImageFont
 
+try:
+    import cv2
+    HAS_CV2 = True
+except (ImportError, OSError):
+    cv2 = None
+    HAS_CV2 = False
+
 logger = logging.getLogger(__name__)
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 # Category mapping and visual color specifications
 CATEGORY_META = {
@@ -69,6 +76,7 @@ CLASS_NAMES = ['Formal', 'Casual', 'Traditional']
 # Global singletons for models
 _detector_model = None
 _detector_type = None  # 'yolo' or 'ssdlite' or 'hog'
+_detector_checked = False
 
 
 def compute_iou(box1: List[int], box2: List[int]) -> float:
@@ -116,17 +124,20 @@ def apply_nms(boxes_with_conf: List[Tuple[List[int], float]], iou_thresh: float 
 def get_detector():
     """
     Load person detection model once and reuse.
-    Prefers YOLOv8n (ultra-fast, ~15-30ms), with fallback to SSDLite.
+    Prefers YOLOv8n (ultra-fast, ~15-30ms), with fallback to SSDLite and OpenCV HOG.
     """
-    global _detector_model, _detector_type
-    if _detector_model is not None:
+    global _detector_model, _detector_type, _detector_checked
+    if _detector_model is not None or _detector_checked:
         return _detector_model, _detector_type
+
+    _detector_checked = True
 
     # 1. Try YOLOv8n
     try:
         from ultralytics import YOLO
         logger.info("Loading YOLOv8n person detector...")
-        model = YOLO('yolov8n.pt')
+        yolo_path = os.path.join(BASE_DIR, 'yolov8n.pt')
+        model = YOLO(yolo_path if os.path.exists(yolo_path) else 'yolov8n.pt')
         _detector_model = model
         _detector_type = 'yolo'
         logger.info("YOLOv8n person detector loaded successfully!")
@@ -145,19 +156,22 @@ def get_detector():
         logger.info("Torchvision SSDLite detector loaded successfully!")
         return _detector_model, _detector_type
     except Exception as e:
-        logger.warning(f"Could not load torchvision SSDLite ({e}). Using OpenCV HOG fallback...")
+        logger.warning(f"Could not load torchvision SSDLite ({e}). Trying OpenCV HOG fallback...")
 
     # 3. Fallback: OpenCV HOG
-    try:
-        hog = cv2.HOGDescriptor()
-        hog.setSVMDetector(cv2.HOGDescriptor.getDefaultPeopleDetector())
-        _detector_model = hog
-        _detector_type = 'hog'
-        logger.info("OpenCV HOG people detector loaded as fallback.")
-        return _detector_model, _detector_type
-    except Exception as e:
-        logger.error(f"Failed to load any person detector: {e}")
-        return None, None
+    if HAS_CV2:
+        try:
+            hog = cv2.HOGDescriptor()
+            hog.setSVMDetector(cv2.HOGDescriptor.getDefaultPeopleDetector())
+            _detector_model = hog
+            _detector_type = 'hog'
+            logger.info("OpenCV HOG people detector loaded as fallback.")
+            return _detector_model, _detector_type
+        except Exception as e:
+            logger.error(f"Failed to load OpenCV HOG person detector: {e}")
+
+    logger.info("No local person detector available; using full-frame classification fallback.")
+    return None, None
 
 
 def detect_person_boxes(img_rgb: np.ndarray, min_conf: float = 0.35) -> List[List[int]]:
@@ -209,7 +223,7 @@ def detect_person_boxes(img_rgb: np.ndarray, min_conf: float = 0.35) -> List[Lis
                 if (x2 - x1) >= 20 and (y2 - y1) >= 40:
                     raw_boxes.append(([x1, y1, x2, y2], float(s.item())))
 
-    elif det_type == 'hog':
+    elif det_type == 'hog' and HAS_CV2:
         bgr = cv2.cvtColor(img_rgb, cv2.COLOR_RGB2BGR)
         rects, weights = detector.detectMultiScale(bgr, winStride=(8, 8), padding=(4, 4), scale=1.05)
         for (rx, ry, rw, rh), weight in zip(rects, weights):
@@ -288,12 +302,15 @@ def annotate_image_with_detections(
     draw = ImageDraw.Draw(annotated)
     w, h = annotated.size
 
-    # Load font or fall back to default
+    # Load font or fall back to default (handles Linux serverless without arial.ttf)
     font = None
+    font_size = max(14, int(h * 0.024))
     try:
-        font = ImageFont.truetype("arial.ttf", size=max(14, int(h * 0.024)))
+        font = ImageFont.truetype("arial.ttf", size=font_size)
     except Exception:
         try:
+            font = ImageFont.load_default(size=font_size)
+        except TypeError:
             font = ImageFont.load_default()
         except Exception:
             font = None
@@ -362,6 +379,9 @@ def annotate_cv2_frame(
     classify_attire: bool = True
 ) -> np.ndarray:
     """Fast in-place OpenCV drawing for live video streams."""
+    if not HAS_CV2:
+        logger.warning("OpenCV (cv2) is unavailable; returning frame without OpenCV overlay.")
+        return frame_bgr.copy()
     h, w = frame_bgr.shape[:2]
     out = frame_bgr.copy()
 

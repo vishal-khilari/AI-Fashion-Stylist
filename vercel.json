@@ -1,5 +1,15 @@
 {
-  "version": 2,
-  "builds": [{ "src": "app.py", "use": "@vercel/python" }],
-  "routes": [{ "src": "/(.*)", "dest": "app.py" }]
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "api/index.py": {
+      "maxDuration": 30,
+      "excludeFiles": "{dataset/**,venv/**,.venv/**,a/**,tests/**,test_*.py,*.pth,*.pt,__pycache__/**,*.md,backend_detailed_doc.txt,requirements-dev.txt,requirements-local.txt,download_images.py,two_stage_training.py,SingleImageInference.py,SaveAndReload.py,initialisation.py,Transforms.py,dataset.py,main.py,live_camera.py}"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/(.*)",
+      "destination": "/api/index"
+    }
+  ]
 }

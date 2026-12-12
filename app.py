@@ -22,7 +22,7 @@ from PIL import Image, UnidentifiedImageError
 from urllib.parse import urlparse
 
 # Camera manager for USB / Mobile / WebRTC capture
-from camera_manager import CameraManager, scan_available_cameras
+from camera_manager import CameraManager, scan_available_cameras, HAS_CV2
 
 # Gemini integration helper
 import gemini_helper
@@ -55,11 +55,14 @@ except ImportError:
     inference_transform = None
     load_model = None
 
-app = Flask(__name__)
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+IS_SERVERLESS = bool(os.environ.get('VERCEL') or os.environ.get('VERCEL_ENV'))
+
+app = Flask(__name__, template_folder=os.path.join(BASE_DIR, 'templates'))
 
 # Model configuration
-MODEL_PTH_PATH = 'dress_classifier.pth'
-MODEL_ONNX_PATH = 'dress_classifier.onnx'
+MODEL_PTH_PATH = os.path.join(BASE_DIR, 'dress_classifier.pth')
+MODEL_ONNX_PATH = os.path.join(BASE_DIR, 'dress_classifier.onnx')
 
 model = None
 ort_session = None
@@ -76,7 +79,10 @@ def get_model():
     if HAS_ORT and os.path.exists(MODEL_ONNX_PATH):
         if ort_session is None:
             logger.info("Loading dress classifier model using ONNX Runtime...")
-            ort_session = ort.InferenceSession(MODEL_ONNX_PATH)
+            try:
+                ort_session = ort.InferenceSession(MODEL_ONNX_PATH, providers=['CPUExecutionProvider'])
+            except Exception:
+                ort_session = ort.InferenceSession(MODEL_ONNX_PATH)
             logger.info("ONNX model loaded successfully!")
         return ort_session
 
@@ -304,7 +310,9 @@ def health():
         'status': 'healthy',
         'device': str(DEVICE),
         'camera': cam_status,
-        'has_gemini_key': bool(gemini_helper.get_gemini_api_key())
+        'has_gemini_key': bool(gemini_helper.get_gemini_api_key()),
+        'onnx_available': bool(HAS_ORT and os.path.exists(MODEL_ONNX_PATH)),
+        'is_serverless': IS_SERVERLESS
     })
 
 
@@ -368,6 +376,11 @@ def video_feed():
     MJPEG live video stream route.
     Streams real-time frames from the USB mobile camera / active source.
     """
+    if IS_SERVERLESS and not HAS_CV2:
+        return jsonify({
+            'error': 'Server-side MJPEG streaming is unavailable in serverless deployment. Use browser WebRTC Live Camera.'
+        }), 503
+
     if not camera_manager.is_running:
         camera_manager.start()
 

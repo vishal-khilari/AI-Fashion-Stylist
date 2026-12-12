@@ -1,0 +1,28 @@
+# Local environments, datasets, and large model weights not used in Vercel ONNX runtime
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+dataset/
+a/
+*.pth
+*.pt
+api_key.txt
+.env
+.env.*
+
+# Local training, evaluation, CLI, and test scripts
+test_*.py
+download_images.py
+two_stage_training.py
+SingleImageInference.py
+SaveAndReload.py
+initialisation.py
+Transforms.py
+dataset.py
+main.py
+live_camera.py
+requirements-dev.txt
+requirements-local.txt
+backend_detailed_doc.txt
+*.md

@@ -1,0 +1,6 @@
+-r requirements.txt
+opencv-python
+torch
+torchvision
+ultralytics
+lap>=0.5.12

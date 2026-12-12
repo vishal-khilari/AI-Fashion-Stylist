@@ -14,6 +14,7 @@ import logging
 from typing import Optional, List, Dict, Any
 
 logger = logging.getLogger(__name__)
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 # Default model as specified
 MODEL_NAME = "gemini-2.5-flash"
@@ -33,8 +34,10 @@ def get_gemini_api_key() -> Optional[str]:
     """
     candidate_key = None
 
-    # 1. Check api_key.txt first
-    key_file = "api_key.txt"
+    # 1. Check api_key.txt first (relative to module directory, with CWD fallback)
+    key_file = os.path.join(BASE_DIR, "api_key.txt")
+    if not os.path.exists(key_file):
+        key_file = "api_key.txt"
     if os.path.exists(key_file):
         try:
             with open(key_file, "r", encoding="utf-8") as f:

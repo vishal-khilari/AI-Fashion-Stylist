@@ -224,10 +224,12 @@ source venv/bin/activate
 ```
 
 ### 2. Install Dependencies
+
+For full local features (PyTorch training, YOLOv8n multi-person detection, and OpenCV USB/mobile camera capture):
 ```bash
-pip install -r requirements.txt
+pip install -r requirements-local.txt
 ```
-This installs `flask`, `pillow`, `google-genai`, `numpy`, `onnxruntime`, `opencv-python`, `torch`, `torchvision`, `ultralytics`, and `lap>=0.5.12`.
+*(Or run `pip install -r requirements.txt` for the lightweight ONNX web runtime only: `flask`, `pillow`, `google-genai`, `numpy`, and `onnxruntime`.)*
 
 ### 3. Configure the Gemini API Key
 `gemini_helper.py` resolves your API key in the following priority order (stripping accidental whitespace or surrounding quotes):
@@ -347,9 +349,11 @@ python -m unittest test_camera_pipeline.py
 - **Git Tracking (`.gitignore` & `.gitattributes`)**:
   - `api_key.txt`, `.env`, `dataset/`, `venv/`, PyTorch checkpoints (`*.pth`), and YOLO weights (`*.pt`) are ignored by Git to avoid secret leaks and large binary blobs.
   - `dress_classifier.onnx` is tracked so ONNX-only deployments can run directly without PyTorch checkpoints.
-- **Vercel Serverless Config (`vercel.json`)**:
-  - `vercel.json` builds `app.py` with `@vercel/python` and routes `/(.*)` to the Flask app.
-  - **Important**: The current `requirements.txt` includes full local computer vision & camera dependencies (`torch`, `torchvision`, `ultralytics`, `opencv-python`, `lap>=0.5.12`) and `camera_manager.py` / `person_detector.py` import `cv2` directly. Because those packages exceed Vercel Serverless Function size limits, deploying to Vercel requires trimming `requirements.txt` to ONNX-only runtime packages (`flask`, `pillow`, `google-genai`, `numpy`, `onnxruntime`), guarding or removing `cv2`-dependent modules, and setting `GEMINI_API_KEY` in the Vercel project environment variables.
+- **Vercel Serverless Config (`vercel.json`, `api/index.py`, `.vercelignore`)**:
+  - `vercel.json` routes all requests (`/(.*)`) via `rewrites` to `api/index.py` (which exposes the Flask `app` from `app.py`) and uses `excludeFiles` + `.vercelignore` to keep datasets, test suites, PyTorch checkpoints (`*.pth`), and YOLO weights (`*.pt`) out of the serverless bundle.
+  - `requirements.txt` is kept lean (`flask`, `pillow`, `google-genai`, `numpy`, `onnxruntime`) to stay comfortably within Vercel's serverless bundle size limits, while full local dependencies live in `requirements-local.txt`.
+  - `camera_manager.py` and `person_detector.py` safely guard optional `cv2`/`torch`/`ultralytics` imports so the web app falls back to ONNX Runtime + PIL full-frame classification on Vercel without `libGL.so.1` import crashes.
+  - Ensure `GEMINI_API_KEY` is configured in your Vercel project **Settings → Environment Variables** (`Production`) and redeploy.
 
 ---
 
